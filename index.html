@@ -125,4 +125,126 @@
     });
 </script>
 </body>
+</html><!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 인체 도형화 가이드 (후면 카메라)</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; }
+        #container { position: relative; width: 100vw; height: 100vh; }
+        
+        video {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            /* 후면 카메라 사용 시 거울 모드(좌우 반전) 불필요 */
+            opacity: 0.6;
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            /* 후면 카메라 사용 시 거울 모드(좌우 반전) 불필요 */
+        }
+    </style>
+</head>
+<body>
+
+<div id="container">
+    <video id="input_video"></video>
+    <canvas id="output_canvas"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+<script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.150.1/build/three.module.js"
+        }
+    }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+
+    // --- 1. Three.js 설정 ---
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ 
+        canvas: canvasElement, 
+        alpha: true, 
+        antialias: true 
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    // 가이드용 도형 (몸통)
+    const geometry = new THREE.BoxGeometry(1, 1.4, 0.6);
+    const material = new THREE.MeshBasicMaterial({ color: 0x00ff00, wireframe: true });
+    const torsoBox = new THREE.Mesh(geometry, material);
+    scene.add(torsoBox);
+
+    camera.position.z = 2;
+
+    // --- 2. MediaPipe Pose 설정 ---
+    const pose = new Pose({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`,
+    });
+
+    pose.setOptions({
+        modelComplexity: 1,
+        smoothLandmarks: true,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+    });
+
+    pose.onResults((results) => {
+        if (!results.poseLandmarks) return;
+
+        const lm = results.poseLandmarks;
+        
+        // 몸통 중심 계산 (어깨와 골반의 평균)
+        const midX = (lm[11].x + lm[12].x + lm[23].x + lm[24].x) / 4;
+        const midY = (lm[11].y + lm[12].y + lm[23].y + lm[24].y) / 4;
+        const midZ = (lm[11].z + lm[12].z + lm[23].z + lm[24].z) / 4;
+
+        // 좌표 매핑 (좌우 반전이 없으므로 x값 그대로 사용)
+        torsoBox.position.x = (midX - 0.5) * 3; 
+        torsoBox.position.y = -(midY - 0.5) * 3;
+        torsoBox.position.z = -midZ;
+
+        // 회전 보정
+        const angle = Math.atan2(lm[12].y - lm[11].y, lm[12].x - lm[11].x);
+        torsoBox.rotation.z = angle;
+
+        renderer.render(scene, camera);
+    });
+
+    // --- 3. 웹캠 시작 (후면 카메라 설정) ---
+    const cameraHelper = new Camera(videoElement, {
+        onFrame: async () => {
+            await pose.send({ image: videoElement });
+        },
+        width: 1280,
+        height: 720,
+        // 이 부분이 핵심입니다: 후면 카메라 강제 지정
+        facingMode: 'environment' 
+    });
+    cameraHelper.start();
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+</script>
+</body>
 </html>
